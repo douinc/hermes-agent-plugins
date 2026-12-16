@@ -120,17 +120,20 @@ profile are set up separately, once:
    plugin reinstalls/updates). Needs a display.
 
    **On a headless box** (no display), use the bundled helper instead — it
-   brings up a virtual display + a loopback-only VNC server, runs
-   `hermes meet auth` on it, and cleans up after itself. Sign in inside the VNC
-   window, then press Enter in the terminal running the helper to save:
+   brings up its own virtual display (first free number from `:99`, guarded
+   by an X cookie so other local users cannot attach) + a loopback-only VNC
+   server, runs `hermes meet auth` on it, and cleans up after itself. Run it
+   in an interactive ssh session; sign in inside the VNC window, then press
+   Enter in the terminal running the helper to save:
 
    ```bash
-   sudo apt install -y xvfb x11vnc autocutsel xdotool   # once
-   ./tools/meet-auth-vnc                                # from the plugin dir
+   sudo apt install -y xvfb x11vnc xauth autocutsel xdotool   # once
+   ssh -t <host> <plugin-dir>/tools/meet-auth-vnc
    ```
 
-   Then tunnel in from a machine with a browser and sign in:
-   `ssh -f -N -L 5901:localhost:5900 <host>` → open `vnc://localhost:5901`.
+   It prints the VNC port and password. Tunnel that port from a machine with
+   a browser and sign in: `ssh -f -N -L 5901:127.0.0.1:<port> <host>` → open
+   `vnc://localhost:5901`.
    (Paste inside the VNC window is **Ctrl+V**; `autocutsel` is what makes it
    work at all, since a bare X display has no clipboard owner.)
 

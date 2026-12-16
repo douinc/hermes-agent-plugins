@@ -3,80 +3,113 @@
 # Re-authenticate the Meet bot from a headless box, over VNC.
 #
 # `hermes meet auth` needs a real display, which a server does not have. This
-# brings up a throwaway X display + a localhost-only VNC server, runs
+# brings up a private X display + a localhost-only VNC server, runs
 # `hermes meet auth` on it (the bot's *persistent* Chromium profile), waits for
 # you to sign in and press Enter here, and tears the whole stack back down.
 #
-#   usage:  ./meet-auth-vnc [minutes]        # default 45
+#   usage:  ssh -t <host> /path/to/meet-auth-vnc [minutes]     # default 45
 #
-# From the machine with a browser, tunnel the VNC port (it is NOT exposed to the
-# network — a tunnel is the only way in):
+# It prints the VNC port and password. From the machine with a browser, tunnel
+# that port (it is NOT exposed to the network — a tunnel is the only way in):
 #
-#   ssh -f -N -L 5901:localhost:5900 <host>
+#   ssh -f -N -L 5901:127.0.0.1:<port> <host>
 #
-# then point any VNC client at  vnc://localhost:5901  with the password this
-# prints. (Local 5900 is often taken — macOS Screen Sharing binds it — hence
+# then point any VNC client at  vnc://localhost:5901  with the printed
+# password. (Local 5900 is often taken — macOS Screen Sharing binds it — hence
 # 5901 on the near side.)
 #
-# Requirements:  Xvfb  x11vnc   (paste also needs: autocutsel, and xdotool for
-# the typing fallback).  Debian/Ubuntu:
-#   sudo apt install -y xvfb x11vnc autocutsel xdotool
+# The display is a fresh one (first free number from :99, or
+# HERMES_MEET_VNC_DISPLAY) guarded by its own X cookie, so other local users
+# cannot attach to it; nothing already running is reused.
+#
+# Requirements:  Xvfb  x11vnc  xauth   (paste also needs: autocutsel, and
+# xdotool for the typing fallback).  Debian/Ubuntu:
+#   sudo apt install -y xvfb x11vnc xauth autocutsel xdotool
 #
 set -euo pipefail
 
 MINUTES="${1:-45}"
-DISPLAY_NUM="${HERMES_MEET_VNC_DISPLAY:-:99}"
-PORT="${HERMES_MEET_VNC_PORT:-5900}"
+case "$MINUTES" in
+  '' | *[!0-9]* | 0) echo "error: minutes must be a positive whole number" >&2; exit 2 ;;
+esac
+PORT_FROM="${HERMES_MEET_VNC_PORT:-5900}"
 GEOMETRY="${HERMES_MEET_VNC_GEOMETRY:-1440x900x24}"
 
+# `hermes meet auth` saves the session when Enter is pressed; without a
+# terminal it reads end-of-input at once and saves a signed-out profile.
+[ -t 0 ] || {
+  echo "error: run this from an interactive terminal (ssh -t <host> ...)" >&2
+  exit 2
+}
+
 # Sign in through the hermes CLI, not a standalone python: only Hermes's own
-# runtime has the Playwright that matches its managed Chromium, and every
-# launch on the profile must use that one build (see _chromium_executable).
+# runtime resolves the Chromium build every launch on the profile must use
+# (see _chromium_executable).
 HERMES="${HERMES_BIN:-$(command -v hermes || echo "$HOME/.local/bin/hermes")}"
 [ -x "$HERMES" ] || {
   echo "error: hermes CLI not found. set HERMES_BIN=/path/to/hermes" >&2
   exit 1
 }
 
-for bin in Xvfb x11vnc; do
+for bin in Xvfb x11vnc xauth; do
   command -v "$bin" >/dev/null || {
-    echo "error: '$bin' not found. sudo apt install -y xvfb x11vnc autocutsel xdotool" >&2
+    echo "error: '$bin' not found. sudo apt install -y xvfb x11vnc xauth autocutsel xdotool" >&2
     exit 1
   }
 done
 
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/meet-auth.XXXXXX")"
+export XAUTHORITY="$WORK/Xauthority"
+
+# shellcheck disable=SC2329  # run by the EXIT trap
 cleanup() {
-  echo
-  echo "==> tearing down VNC stack"
-  # NOTE: resolve pids with pgrep and kill them individually — never
-  # `pkill -f <pattern>` here. pkill matches against full command lines,
-  # including this script's own, and cheerfully kills its own shell (exit 144).
+  # Kill before printing: under `set -e` a failed write (dropped ssh session)
+  # would end the trap early and leave the VNC server listening.
   [ -n "${VNC_PID:-}" ]  && kill "$VNC_PID"  2>/dev/null || true
   [ -n "${XVFB_PID:-}" ] && kill "$XVFB_PID" 2>/dev/null || true
+  rm -rf "$WORK"
+  { echo; echo "==> VNC stack torn down"; } 2>/dev/null || true
 }
 trap cleanup EXIT
 
-# --- 1. virtual display --------------------------------------------------
-if pgrep -f "Xvf[b] ${DISPLAY_NUM}" >/dev/null; then
-  echo "==> Xvfb ${DISPLAY_NUM} already running, reusing"
+# --- 1. private virtual display -----------------------------------------
+if [ -n "${HERMES_MEET_VNC_DISPLAY:-}" ]; then
+  DISPLAY_NUM="$HERMES_MEET_VNC_DISPLAY"
 else
-  Xvfb "${DISPLAY_NUM}" -screen 0 "${GEOMETRY}" -ac >/tmp/meet-xvfb.log 2>&1 &
-  XVFB_PID=$!
-  sleep 2
-  pgrep -f "Xvf[b] ${DISPLAY_NUM}" >/dev/null || {
-    echo "Xvfb failed to start:" >&2; cat /tmp/meet-xvfb.log >&2; exit 1
-  }
-  echo "==> Xvfb ${DISPLAY_NUM} up (${GEOMETRY})"
+  # A stale lock file left by another user cannot be removed, so skip any
+  # number that has one rather than trying to start on it.
+  n=99
+  while [ -e "/tmp/.X${n}-lock" ] || [ -e "/tmp/.X11-unix/X${n}" ]; do
+    n=$((n + 1))
+    [ "$n" -lt 1000 ] || { echo "error: no free X display between :99 and :999" >&2; exit 1; }
+  done
+  DISPLAY_NUM=":${n}"
 fi
+SOCKET="/tmp/.X11-unix/X${DISPLAY_NUM#:}"
+
+( umask 077; : >"$XAUTHORITY" )
+xauth -q add "$DISPLAY_NUM" . "$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+Xvfb "$DISPLAY_NUM" -screen 0 "$GEOMETRY" -auth "$XAUTHORITY" -nolisten tcp \
+  >"$WORK/xvfb.log" 2>&1 &
+XVFB_PID=$!
+for _ in $(seq 20); do
+  [ -S "$SOCKET" ] && break
+  kill -0 "$XVFB_PID" 2>/dev/null || break
+  sleep 0.5
+done
+if ! kill -0 "$XVFB_PID" 2>/dev/null || [ ! -S "$SOCKET" ]; then
+  echo "Xvfb failed to start on ${DISPLAY_NUM}:" >&2; cat "$WORK/xvfb.log" >&2; exit 1
+fi
+echo "==> Xvfb ${DISPLAY_NUM} up (${GEOMETRY})"
 
 # --- 2. clipboard bridge, BEFORE x11vnc ----------------------------------
 # Xvfb runs no window manager, so nothing owns the X selections and VNC
 # copy/paste silently does nothing. autocutsel bridges selection <-> cutbuffer.
 # It must be running before x11vnc starts, or x11vnc won't see the owner.
+# Each instance exits with the display.
 if command -v autocutsel >/dev/null; then
   for sel in CLIPBOARD PRIMARY; do
-    pgrep -f "autocutse[l].*${sel}" >/dev/null \
-      || autocutsel -fork -display "${DISPLAY_NUM}" -selection "$sel"
+    autocutsel -fork -display "${DISPLAY_NUM}" -selection "$sel"
   done
   echo "==> clipboard bridge up (CLIPBOARD + PRIMARY)"
 else
@@ -85,32 +118,34 @@ else
 fi
 
 # --- 3. VNC server: loopback only, fresh random password -----------------
-for stale in $(pgrep -f "x11vn[c].*rfbport ${PORT}" 2>/dev/null || true); do
-  kill "$stale" 2>/dev/null || true
+# VNC authentication only uses the first 8 characters: 6 random bytes = 8.
+VNCPW="$(head -c 6 /dev/urandom | base64 | tr '+/' 'xy')"
+( umask 077; printf '%s\n' "$VNCPW" >"$WORK/vncpw" )
+
+# -autoport takes the first free port from PORT_FROM; the port is read back
+# from this process's own log, so a listener someone else owns is never
+# mistaken for ours. rm: makes x11vnc delete the password file once read.
+x11vnc -display "${DISPLAY_NUM}" -auth "$XAUTHORITY" -passwdfile "rm:$WORK/vncpw" \
+       -localhost -autoport "${PORT_FROM}" -forever -shared -noxdamage \
+       >"$WORK/x11vnc.log" 2>&1 &
+VNC_PID=$!
+PORT=""
+for _ in $(seq 20); do
+  PORT="$(sed -n '/^PORT=[0-9][0-9]*$/{s/^PORT=//p;q;}' "$WORK/x11vnc.log")"
+  [ -n "$PORT" ] && break
+  kill -0 "$VNC_PID" 2>/dev/null || break
+  sleep 0.5
 done
-sleep 1
-
-mkdir -p "$HOME/.vnc"
-# Generate with python, not `tr /dev/urandom | head -c N`: under `set -o
-# pipefail` the SIGPIPE head sends tr fails the whole pipeline.
-VNCPW="$(python3 -c 'import secrets,string;print("".join(secrets.choice(string.ascii_letters+string.digits) for _ in range(12)))')"
-x11vnc -storepasswd "$VNCPW" "$HOME/.vnc/passwd" >/dev/null 2>&1
-
-x11vnc -display "${DISPLAY_NUM}" -rfbauth "$HOME/.vnc/passwd" -localhost \
-       -rfbport "${PORT}" -forever -shared -noxdamage -bg \
-       >/tmp/meet-x11vnc.log 2>&1
-sleep 2
-VNC_PID="$(pgrep -f "x11vn[c].*rfbport ${PORT}" | head -1 || true)"
-ss -ltn 2>/dev/null | grep -q ":${PORT}" || {
-  echo "x11vnc failed to start:" >&2; cat /tmp/meet-x11vnc.log >&2; exit 1
-}
+if [ -z "$PORT" ] || ! kill -0 "$VNC_PID" 2>/dev/null; then
+  echo "x11vnc failed to start:" >&2; cat "$WORK/x11vnc.log" >&2; exit 1
+fi
 
 cat <<EOF
 
   ---------------------------------------------------------------
    VNC ready  —  bound to loopback only, so tunnel in:
 
-     ssh -f -N -L 5901:localhost:${PORT} <host>
+     ssh -f -N -L 5901:127.0.0.1:${PORT} <host>
 
    then open       vnc://localhost:5901
    password        ${VNCPW}
@@ -122,7 +157,7 @@ cat <<EOF
    Paste inside the VNC window is Ctrl+V, not Cmd+V.
    If paste still refuses, type the password in from a SECOND ssh
    session (input typed here goes to the Enter prompt):
-     read -rs PW && DISPLAY=${DISPLAY_NUM} xdotool type --delay 30 "\$PW"
+     read -rs PW && DISPLAY=${DISPLAY_NUM} XAUTHORITY=${XAUTHORITY} xdotool type --delay 30 "\$PW"
   ---------------------------------------------------------------
 
   waiting up to ${MINUTES} min ...
@@ -132,4 +167,9 @@ EOF
 # --- 4. headed sign-in on the persistent profile -------------------------
 # --foreground: without it the command runs outside the terminal's foreground
 # process group and is stopped (SIGTTIN) when it reads the Enter prompt.
-DISPLAY="${DISPLAY_NUM}" timeout --foreground "${MINUTES}m" "$HERMES" meet auth
+status=0
+DISPLAY="${DISPLAY_NUM}" timeout --foreground "${MINUTES}m" "$HERMES" meet auth || status=$?
+if [ "$status" -eq 124 ]; then
+  echo "==> timed out after ${MINUTES} min; auth.json was not updated. Run this again and press Enter once signed in." >&2
+fi
+exit "$status"
