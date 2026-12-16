@@ -197,11 +197,15 @@ def _create_via_browser():
     """
     from playwright.sync_api import sync_playwright
 
+    from .meet_bot import _chromium_executable
+
     auth = _auth_state()
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
             headless=True,
             args=["--no-sandbox", "--disable-blink-features=AutomationControlled"],
+            channel="chromium",
+            executable_path=_chromium_executable(),
         )
         ctx_args = {
             "viewport": {"width": 1280, "height": 900},

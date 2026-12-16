@@ -194,29 +194,24 @@ def _cmd_setup() -> int:
         pw_msg = "installed"
     except ImportError:
         pw_ok = False
-        pw_msg = "NOT installed — run: pip install playwright"
+        pw_msg = "NOT installed — run: hermes pm repair, then restart Hermes"
     print(f"  playwright     : {pw_msg}")
 
+    # The bot launches only Hermes's managed Chromium (meet_bot._chromium_executable),
+    # so Playwright's own browser cache is not checked.
     chromium_ok = False
     chromium_msg = "unknown"
-    if pw_ok:
-        try:
-            from playwright.sync_api import sync_playwright
-            with sync_playwright() as p:
-                try:
-                    exe = p.chromium.executable_path
-                    if exe and Path(exe).exists():
-                        chromium_ok = True
-                        chromium_msg = f"ok ({exe})"
-                    else:
-                        chromium_msg = (
-                            "not installed — run: "
-                            "python -m playwright install chromium"
-                        )
-                except Exception as e:
-                    chromium_msg = f"probe failed: {e}"
-        except Exception as e:
-            chromium_msg = f"probe failed: {e}"
+    try:
+        from hermes_cli.browser_runtime import chromium_executable
+
+        exe = chromium_executable()
+        if exe:
+            chromium_ok = True
+            chromium_msg = f"ok ({exe})"
+        else:
+            chromium_msg = "not installed — run: hermes meet install"
+    except Exception as e:
+        chromium_msg = f"probe failed: {e}"
     print(f"  chromium       : {chromium_msg}")
 
     auth_path = _auth_state_path()
@@ -258,8 +253,8 @@ def _cmd_setup() -> int:
 def _cmd_install(*, realtime: bool, assume_yes: bool) -> int:
     """Install the plugin's prerequisites.
 
-    Always: pip install playwright + websockets, then
-    ``python -m playwright install chromium``.
+    Always: check that Hermes's dependency environment has playwright +
+    websockets, then install Hermes's managed Chromium.
 
     With ``--realtime``: also install the platform audio bridge deps.
       Linux : ``sudo apt-get install -y pulseaudio-utils``
@@ -269,6 +264,7 @@ def _cmd_install(*, realtime: bool, assume_yes: bool) -> int:
     Prompts before every package-manager invocation unless ``--yes``.
     Refuses to run on Windows.
     """
+    import importlib.util
     import platform as _p
     import shutil as _shutil
     import subprocess as _sp
@@ -290,33 +286,26 @@ def _cmd_install(*, realtime: bool, assume_yes: bool) -> int:
     print("google_meet install")
     print("-------------------")
 
-    # 1) pip deps — always safe, venv-scoped.
-    pip_pkgs = ["playwright", "websockets"]
-    print(f"\n[1/3] pip install: {' '.join(pip_pkgs)}")
-    try:
-        res = _sp.run(
-            [sys.executable, "-m", "pip", "install", "--upgrade", *pip_pkgs],
-            check=False,
-        )
-        if res.returncode != 0:
-            print("  pip install failed")
-            return 1
-    except Exception as e:
-        print(f"  pip install failed: {e}")
+    # 1) Python deps belong to Hermes's dependency environment. Never pip
+    #    upgrade them here: a newer playwright no longer matches the managed
+    #    Chromium build below.
+    print("\n[1/3] Python dependencies (installed with Hermes)")
+    missing = [name for name in ("playwright", "websockets") if importlib.util.find_spec(name) is None]
+    if missing:
+        print(f"  missing: {', '.join(missing)} — run: hermes pm repair, then restart Hermes")
         return 1
+    print("  ok")
 
-    # 2) Playwright browsers — pulls chromium (~300MB first run).
-    print("\n[2/3] python -m playwright install chromium")
+    # 2) Hermes's managed Chromium — the only build the bot launches.
+    print("\n[2/3] Hermes-managed Chromium")
     try:
-        res = _sp.run(
-            [sys.executable, "-m", "playwright", "install", "chromium"],
-            check=False,
-        )
-        if res.returncode != 0:
-            print("  playwright install failed (may already be installed)")
+        import pm as package_manager  # Hermes's package manager; `pm` here is process_manager
+
+        package_manager.ensure("chromium", explicit=True)
     except Exception as e:
-        print(f"  playwright install failed: {e}")
+        print(f"  Chromium install failed: {e}")
         return 1
+    print("  ok")
 
     # 3) Platform audio deps for realtime mode.
     if realtime:
@@ -382,10 +371,7 @@ def _cmd_auth() -> int:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        print(
-            "playwright is not installed. run:\n"
-            "  pip install playwright && python -m playwright install chromium"
-        )
+        print("playwright is not installed. run: hermes meet install")
         return 1
 
     from .meet_bot import (

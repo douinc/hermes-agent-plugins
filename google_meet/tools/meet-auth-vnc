@@ -3,9 +3,9 @@
 # Re-authenticate the Meet bot from a headless box, over VNC.
 #
 # `hermes meet auth` needs a real display, which a server does not have. This
-# brings up a throwaway X display + a localhost-only VNC server, opens the bot's
-# *persistent* Chromium profile on it, waits for you to sign in, saves the
-# session, and tears the whole stack back down.
+# brings up a throwaway X display + a localhost-only VNC server, runs
+# `hermes meet auth` on it (the bot's *persistent* Chromium profile), waits for
+# you to sign in and press Enter here, and tears the whole stack back down.
 #
 #   usage:  ./meet-auth-vnc [minutes]        # default 45
 #
@@ -29,26 +29,12 @@ DISPLAY_NUM="${HERMES_MEET_VNC_DISPLAY:-:99}"
 PORT="${HERMES_MEET_VNC_PORT:-5900}"
 GEOMETRY="${HERMES_MEET_VNC_GEOMETRY:-1440x900x24}"
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DRIVER="$HERE/_meet_auth_driver.py"
-
-# --- python that actually has playwright --------------------------------
-pick_python() {
-  local cands=("${HERMES_MEET_PYTHON:-}" python3)
-  # hermes installs its venv under HERMES_HOME; check both common layouts
-  local home="${HERMES_HOME:-$HOME/.hermes}"
-  cands+=("$home/hermes-agent/venv/bin/python3" "$home/hermes-agent/.venv/bin/python3")
-  for p in "${cands[@]}"; do
-    [ -n "$p" ] || continue
-    command -v "$p" >/dev/null 2>&1 || [ -x "$p" ] || continue
-    if "$p" -c 'import playwright' >/dev/null 2>&1; then echo "$p"; return 0; fi
-  done
-  return 1
-}
-
-PY="$(pick_python)" || {
-  echo "error: no python with playwright installed." >&2
-  echo "       run 'hermes meet install', or set HERMES_MEET_PYTHON=/path/to/python" >&2
+# Sign in through the hermes CLI, not a standalone python: only Hermes's own
+# runtime has the Playwright that matches its managed Chromium, and every
+# launch on the profile must use that one build (see _chromium_executable).
+HERMES="${HERMES_BIN:-$(command -v hermes || echo "$HOME/.local/bin/hermes")}"
+[ -x "$HERMES" ] || {
+  echo "error: hermes CLI not found. set HERMES_BIN=/path/to/hermes" >&2
   exit 1
 }
 
@@ -107,7 +93,7 @@ sleep 1
 mkdir -p "$HOME/.vnc"
 # Generate with python, not `tr /dev/urandom | head -c N`: under `set -o
 # pipefail` the SIGPIPE head sends tr fails the whole pipeline.
-VNCPW="$("$PY" -c 'import secrets,string;print("".join(secrets.choice(string.ascii_letters+string.digits) for _ in range(12)))')"
+VNCPW="$(python3 -c 'import secrets,string;print("".join(secrets.choice(string.ascii_letters+string.digits) for _ in range(12)))')"
 x11vnc -storepasswd "$VNCPW" "$HOME/.vnc/passwd" >/dev/null 2>&1
 
 x11vnc -display "${DISPLAY_NUM}" -rfbauth "$HOME/.vnc/passwd" -localhost \
@@ -129,11 +115,13 @@ cat <<EOF
    then open       vnc://localhost:5901
    password        ${VNCPW}
 
-   Sign in to the Google account the bot should use. This exits by
-   itself once you are signed in, and cleans up after itself.
+   Sign in to the Google account the bot should use, then come back
+   to THIS terminal and press Enter to save the session. Pressing
+   Enter before the sign-in finishes leaves the bot signed out.
 
    Paste inside the VNC window is Ctrl+V, not Cmd+V.
-   If paste still refuses, type the password in from the terminal:
+   If paste still refuses, type the password in from a SECOND ssh
+   session (input typed here goes to the Enter prompt):
      read -rs PW && DISPLAY=${DISPLAY_NUM} xdotool type --delay 30 "\$PW"
   ---------------------------------------------------------------
 
@@ -142,4 +130,6 @@ cat <<EOF
 EOF
 
 # --- 4. headed sign-in on the persistent profile -------------------------
-DISPLAY="${DISPLAY_NUM}" HERMES_MEET_AUTH_MINUTES="${MINUTES}" "$PY" "$DRIVER"
+# --foreground: without it the command runs outside the terminal's foreground
+# process group and is stopped (SIGTTIN) when it reads the Enter prompt.
+DISPLAY="${DISPLAY_NUM}" timeout --foreground "${MINUTES}m" "$HERMES" meet auth

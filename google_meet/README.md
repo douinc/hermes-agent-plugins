@@ -96,7 +96,7 @@ fake speaker, and Chrome's fake mic picks it up off that speaker's monitor.
 
 ```bash
 hermes plugins enable google_meet
-hermes meet install                                      # pip + Chromium
+hermes meet install                                      # Hermes-managed Chromium
 hermes meet setup                                        # preflight
 hermes meet auth                                         # sign in (see Setup below)
 hermes meet join https://meet.google.com/abc-defg-hij    # transcribe
@@ -107,8 +107,10 @@ hermes meet join https://meet.google.com/abc-defg-hij    # transcribe
 `hermes plugins install` only copies the plugin code. The browser, login, and
 profile are set up separately, once:
 
-1. **`hermes meet install`** — installs Playwright + Chromium (add `--realtime`
-   for the audio bridge).
+1. **`hermes meet install`** — checks that Hermes ships Playwright and installs
+   Hermes's managed Chromium, the only build the bot launches (add `--realtime`
+   for the audio bridge). Hermes updates keep that Chromium matched to its
+   Playwright; a browser from `python -m playwright install` is not used.
 2. **`hermes meet auth`** — opens a headed browser, you sign in to the Google
    account the bot should use, and the session is saved. This creates
    `auth.json` and seeds a **persistent Chromium profile**, both under
@@ -116,8 +118,9 @@ profile are set up separately, once:
    plugin reinstalls/updates). Needs a display.
 
    **On a headless box** (no display), use the bundled helper instead — it
-   brings up a virtual display + a loopback-only VNC server, runs the sign-in on
-   it, and cleans up after itself:
+   brings up a virtual display + a loopback-only VNC server, runs
+   `hermes meet auth` on it, and cleans up after itself. Sign in inside the VNC
+   window, then press Enter in the terminal running the helper to save:
 
    ```bash
    sudo apt install -y xvfb x11vnc autocutsel xdotool   # once
@@ -309,9 +312,8 @@ be a surprising side effect.
 
 On the node machine (e.g. user's Mac with a signed-in Chrome):
 ```bash
-pip install playwright websockets
-python -m playwright install chromium
 hermes plugins enable google_meet
+hermes meet install
 hermes meet node run --display-name my-mac --host 0.0.0.0 --port 18789
 # prints the bearer token on first run; copy it
 ```

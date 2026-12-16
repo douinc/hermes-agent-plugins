@@ -871,6 +871,23 @@ def _profile_dir() -> Path:
     return p
 
 
+def _chromium_executable() -> str:
+    """Hermes's managed Chromium, which Hermes updates in step with its Playwright.
+
+    Playwright's own browser cache (~/.cache/ms-playwright) is not refreshed
+    when a Hermes update bumps Playwright, so launching from it breaks the bot
+    after such an update. Every launch must also use this one build: opening
+    the profile with an older Chromium than the one that last wrote it is a
+    profile downgrade.
+    """
+    from hermes_cli.browser_runtime import chromium_executable, chromium_missing_hint
+
+    exe = chromium_executable()
+    if exe is None:
+        raise RuntimeError(chromium_missing_hint())
+    return exe
+
+
 def _open_persistent_context(pw, *, headless, args, context_args, seed_auth=""):
     """Launch a persistent-profile browser context, with lock retry + seeding.
 
@@ -885,12 +902,14 @@ def _open_persistent_context(pw, *, headless, args, context_args, seed_auth=""):
     except OSError:
         first_run = True
 
+    executable = _chromium_executable()
     last_err = None
     ctx = None
     for _ in range(6):
         try:
             ctx = pw.chromium.launch_persistent_context(
-                str(profile), headless=headless, args=args, **context_args
+                str(profile), headless=headless, args=args,
+                channel="chromium", executable_path=executable, **context_args
             )
             break
         except Exception as e:  # profile locked by an exiting bot, etc.
