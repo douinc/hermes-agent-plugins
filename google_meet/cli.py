@@ -410,7 +410,10 @@ def _cmd_auth() -> int:
             try:
                 input("press Enter after you've signed in ... ")
             except EOFError:
-                pass
+                # No terminal, or it hung up: nobody confirmed the sign-in.
+                context.close()
+                print("\nno input — nothing saved")
+                return 1
             _export_storage_state(context, str(path))
             context.close()
     except Exception as e:

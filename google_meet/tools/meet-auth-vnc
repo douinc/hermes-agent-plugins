@@ -35,8 +35,8 @@ esac
 PORT_FROM="${HERMES_MEET_VNC_PORT:-5900}"
 GEOMETRY="${HERMES_MEET_VNC_GEOMETRY:-1440x900x24}"
 
-# `hermes meet auth` saves the session when Enter is pressed; without a
-# terminal it reads end-of-input at once and saves a signed-out profile.
+# `hermes meet auth` saves the session when Enter is pressed here; without a
+# terminal it reads end-of-input at once and gives up.
 [ -t 0 ] || {
   echo "error: run this from an interactive terminal (ssh -t <host> ...)" >&2
   exit 2
@@ -88,16 +88,20 @@ fi
 SOCKET="/tmp/.X11-unix/X${DISPLAY_NUM#:}"
 
 ( umask 077; : >"$XAUTHORITY" )
-xauth -q add "$DISPLAY_NUM" . "$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+# The cookie goes to xauth on stdin: a command-line argument is visible to
+# other local users in the process list.
+printf 'add %s . %s\n' "$DISPLAY_NUM" "$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
+  | xauth -q source -
 Xvfb "$DISPLAY_NUM" -screen 0 "$GEOMETRY" -auth "$XAUTHORITY" -nolisten tcp \
   >"$WORK/xvfb.log" 2>&1 &
 XVFB_PID=$!
 for _ in $(seq 20); do
-  [ -S "$SOCKET" ] && break
+  # -O: a socket someone else owns means their server holds this display.
+  [ -S "$SOCKET" ] && [ -O "$SOCKET" ] && break
   kill -0 "$XVFB_PID" 2>/dev/null || break
   sleep 0.5
 done
-if ! kill -0 "$XVFB_PID" 2>/dev/null || [ ! -S "$SOCKET" ]; then
+if ! kill -0 "$XVFB_PID" 2>/dev/null || [ ! -S "$SOCKET" ] || [ ! -O "$SOCKET" ]; then
   echo "Xvfb failed to start on ${DISPLAY_NUM}:" >&2; cat "$WORK/xvfb.log" >&2; exit 1
 fi
 echo "==> Xvfb ${DISPLAY_NUM} up (${GEOMETRY})"
@@ -157,7 +161,7 @@ cat <<EOF
    Paste inside the VNC window is Ctrl+V, not Cmd+V.
    If paste still refuses, type the password in from a SECOND ssh
    session (input typed here goes to the Enter prompt):
-     read -rs PW && DISPLAY=${DISPLAY_NUM} XAUTHORITY=${XAUTHORITY} xdotool type --delay 30 "\$PW"
+     read -rs PW && printf %s "\$PW" | DISPLAY=${DISPLAY_NUM} XAUTHORITY='${XAUTHORITY}' xdotool type --delay 30 --file -
   ---------------------------------------------------------------
 
   waiting up to ${MINUTES} min ...
