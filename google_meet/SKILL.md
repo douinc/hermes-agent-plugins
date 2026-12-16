@@ -55,9 +55,9 @@ or `brew install` (macOS). Pass `--yes` to skip the prompt. It will NOT touch
 your macOS default-input setting — you have to select BlackHole 2ch in
 System Settings yourself before starting a realtime meeting.
 
-Playwright and websockets come with Hermes (`hermes pm repair` if missing), and
-the bot launches only Hermes's managed Chromium — do not `pip install` or
-`playwright install` them separately.
+The plugin declares Playwright and websockets, so Hermes installs them with it
+(`hermes pm repair` if missing), and the bot launches Hermes's Chromium — do
+not `pip install` or `playwright install` them separately.
 ```bash
 # For realtime mode, additionally:
 #   Linux:  sudo apt install pulseaudio-utils

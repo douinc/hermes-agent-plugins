@@ -197,19 +197,18 @@ def _cmd_setup() -> int:
         pw_msg = "NOT installed — run: hermes pm repair, then restart Hermes"
     print(f"  playwright     : {pw_msg}")
 
-    # The bot launches only Hermes's managed Chromium (meet_bot._chromium_executable),
-    # so Playwright's own browser cache is not checked.
+    # Check the exact build the bot launches; Playwright's own browser cache
+    # is never used, so it is not checked.
     chromium_ok = False
     chromium_msg = "unknown"
     try:
-        from hermes_cli.browser_runtime import chromium_executable
+        from .meet_bot import _chromium_executable
 
-        exe = chromium_executable()
-        if exe:
-            chromium_ok = True
-            chromium_msg = f"ok ({exe})"
-        else:
-            chromium_msg = "not installed — run: hermes meet install"
+        exe = _chromium_executable()
+        chromium_ok = True
+        chromium_msg = f"ok ({exe})"
+    except RuntimeError as e:
+        chromium_msg = f"not found — {e}"
     except Exception as e:
         chromium_msg = f"probe failed: {e}"
     print(f"  chromium       : {chromium_msg}")
@@ -289,14 +288,15 @@ def _cmd_install(*, realtime: bool, assume_yes: bool) -> int:
     # 1) Python deps belong to Hermes's dependency environment. Never pip
     #    upgrade them here: a newer playwright no longer matches the managed
     #    Chromium build below.
-    print("\n[1/3] Python dependencies (installed with Hermes)")
+    print("\n[1/3] Python dependencies (declared by the plugin, installed by Hermes)")
     missing = [name for name in ("playwright", "websockets") if importlib.util.find_spec(name) is None]
     if missing:
         print(f"  missing: {', '.join(missing)} — run: hermes pm repair, then restart Hermes")
         return 1
     print("  ok")
 
-    # 2) Hermes's managed Chromium — the only build the bot launches.
+    # 2) Hermes's managed Chromium. Re-resolve afterwards: a configured
+    #    browser.executable_path wins over the build just installed.
     print("\n[2/3] Hermes-managed Chromium")
     try:
         import pm as package_manager  # Hermes's package manager; `pm` here is process_manager
@@ -305,7 +305,13 @@ def _cmd_install(*, realtime: bool, assume_yes: bool) -> int:
     except Exception as e:
         print(f"  Chromium install failed: {e}")
         return 1
-    print("  ok")
+    from .meet_bot import _chromium_executable
+
+    try:
+        print(f"  ok ({_chromium_executable()})")
+    except RuntimeError as e:
+        print(f"  Chromium still not found — {e}")
+        return 1
 
     # 3) Platform audio deps for realtime mode.
     if realtime:

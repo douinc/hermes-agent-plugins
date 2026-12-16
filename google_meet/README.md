@@ -77,8 +77,8 @@ fake speaker, and Chrome's fake mic picks it up off that speaker's monitor.
 |---|---|
 | `plugin.yaml` | manifest |
 | `__init__.py` | `register(ctx)` — registers 6 tools (`meet_create`/`join`/`status`/`transcript`/`leave`/`say`) + `on_session_end` hook + `hermes meet` CLI |
-| `meet_bot.py` | Playwright bot subprocess (standalone, `python -m google_meet.meet_bot`) |
-| `meet_create.py` | Playwright subprocess that creates a new Meet link (standalone, `python -m google_meet.meet_create`) |
+| `meet_bot.py` | Playwright bot subprocess (`-m google_meet.meet_bot` on Hermes's Python) |
+| `meet_create.py` | Playwright subprocess that creates a new Meet link (`-m google_meet.meet_create` on Hermes's Python) |
 | `process_manager.py` | local bot lifecycle + `enqueue_say` |
 | `tools.py` | agent-facing tools + node-routing helper |
 | `cli.py` | `hermes meet setup / install / auth / join / status / transcript / say / stop / node ...` |
@@ -107,10 +107,12 @@ hermes meet join https://meet.google.com/abc-defg-hij    # transcribe
 `hermes plugins install` only copies the plugin code. The browser, login, and
 profile are set up separately, once:
 
-1. **`hermes meet install`** — checks that Hermes ships Playwright and installs
-   Hermes's managed Chromium, the only build the bot launches (add `--realtime`
-   for the audio bridge). Hermes updates keep that Chromium matched to its
-   Playwright; a browser from `python -m playwright install` is not used.
+1. **`hermes meet install`** — checks that Playwright is in Hermes's
+   environment (the plugin declares it; Hermes installs it with the plugin)
+   and installs Hermes's managed Chromium (add `--realtime` for the audio
+   bridge). The bot launches the same Chromium as Hermes's own browser tools:
+   Hermes's `browser.executable_path` if you set one, otherwise the managed
+   build. A browser from `python -m playwright install` is never used.
 2. **`hermes meet auth`** — opens a headed browser, you sign in to the Google
    account the bot should use, and the session is saved. This creates
    `auth.json` and seeds a **persistent Chromium profile**, both under
