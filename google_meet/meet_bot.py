@@ -15,12 +15,14 @@ English-biased but it is:
 * survives Meet UI rewrites fairly well because the caption container has a
   stable ARIA role.
 
-Run standalone for debugging::
+Run it by hand for debugging with the same Python the gateway spawns it
+with (its ``sys.executable``); the bot imports ``hermes_cli`` to find the
+browser, so a system ``python`` will not do::
 
     HERMES_MEET_URL=https://meet.google.com/abc-defg-hij \\
     HERMES_MEET_OUT_DIR=/tmp/meet-debug \\
     HERMES_MEET_HEADED=1 \\
-    python -m google_meet.meet_bot
+    PYTHONPATH="$HERMES_HOME/plugins" <hermes-python> -m google_meet.meet_bot
 
 No meet.google.com URL → exits non-zero. Any URL that doesn't start with
 ``https://meet.google.com/`` is rejected (explicit-by-design).
@@ -871,6 +873,25 @@ def _profile_dir() -> Path:
     return p
 
 
+def _chromium_executable() -> str:
+    """The Chromium Hermes's browser launchers run: ``browser.executable_path``
+    when set, otherwise Hermes's managed Chromium.
+
+    Playwright's own browser cache (~/.cache/ms-playwright) is not refreshed
+    when Playwright is upgraded in Hermes's environment, so launching from it
+    breaks the bot after such an upgrade. Every launch must also use this one
+    build: opening the profile with an older Chromium than the one that last
+    wrote it is a profile downgrade.
+    """
+    from hermes_cli.browser_runtime import chromium_executable, chromium_missing_hint
+
+    exe = chromium_executable()
+    # A configured browser.executable_path comes back without an existence check.
+    if exe is None or not os.path.isfile(exe):
+        raise RuntimeError(chromium_missing_hint())
+    return exe
+
+
 def _open_persistent_context(pw, *, headless, args, context_args, seed_auth=""):
     """Launch a persistent-profile browser context, with lock retry + seeding.
 
@@ -885,12 +906,14 @@ def _open_persistent_context(pw, *, headless, args, context_args, seed_auth=""):
     except OSError:
         first_run = True
 
+    executable = _chromium_executable()
     last_err = None
     ctx = None
     for _ in range(6):
         try:
             ctx = pw.chromium.launch_persistent_context(
-                str(profile), headless=headless, args=args, **context_args
+                str(profile), headless=headless, args=args,
+                channel="chromium", executable_path=executable, **context_args
             )
             break
         except Exception as e:  # profile locked by an exiting bot, etc.
@@ -995,8 +1018,7 @@ def run_bot() -> int:  # noqa: C901 — orchestration, explicit branches
     except ImportError as e:
         state.set(error=f"playwright not installed: {e}", exited=True)
         sys.stderr.write(
-            "google_meet bot: playwright is not installed. Run "
-            "`pip install playwright && python -m playwright install chromium`\n"
+            "google_meet bot: playwright is not installed. Run: hermes meet install\n"
         )
         if rt["bridge"]:
             rt["bridge"].teardown()

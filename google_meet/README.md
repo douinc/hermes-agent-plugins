@@ -77,8 +77,8 @@ fake speaker, and Chrome's fake mic picks it up off that speaker's monitor.
 |---|---|
 | `plugin.yaml` | manifest |
 | `__init__.py` | `register(ctx)` — registers 6 tools (`meet_create`/`join`/`status`/`transcript`/`leave`/`say`) + `on_session_end` hook + `hermes meet` CLI |
-| `meet_bot.py` | Playwright bot subprocess (standalone, `python -m google_meet.meet_bot`) |
-| `meet_create.py` | Playwright subprocess that creates a new Meet link (standalone, `python -m google_meet.meet_create`) |
+| `meet_bot.py` | Playwright bot subprocess (`-m google_meet.meet_bot` on Hermes's Python) |
+| `meet_create.py` | Playwright subprocess that creates a new Meet link (`-m google_meet.meet_create` on Hermes's Python) |
 | `process_manager.py` | local bot lifecycle + `enqueue_say` |
 | `tools.py` | agent-facing tools + node-routing helper |
 | `cli.py` | `hermes meet setup / install / auth / join / status / transcript / say / stop / node ...` |
@@ -96,7 +96,7 @@ fake speaker, and Chrome's fake mic picks it up off that speaker's monitor.
 
 ```bash
 hermes plugins enable google_meet
-hermes meet install                                      # pip + Chromium
+hermes meet install                                      # Hermes-managed Chromium
 hermes meet setup                                        # preflight
 hermes meet auth                                         # sign in (see Setup below)
 hermes meet join https://meet.google.com/abc-defg-hij    # transcribe
@@ -107,8 +107,12 @@ hermes meet join https://meet.google.com/abc-defg-hij    # transcribe
 `hermes plugins install` only copies the plugin code. The browser, login, and
 profile are set up separately, once:
 
-1. **`hermes meet install`** — installs Playwright + Chromium (add `--realtime`
-   for the audio bridge).
+1. **`hermes meet install`** — checks that Playwright is in Hermes's
+   environment (the plugin declares it; Hermes installs it with the plugin)
+   and installs Hermes's managed Chromium (add `--realtime` for the audio
+   bridge). The bot launches the same Chromium as Hermes's own browser tools:
+   Hermes's `browser.executable_path` if you set one, otherwise the managed
+   build. A browser from `python -m playwright install` is never used.
 2. **`hermes meet auth`** — opens a headed browser, you sign in to the Google
    account the bot should use, and the session is saved. This creates
    `auth.json` and seeds a **persistent Chromium profile**, both under
@@ -116,16 +120,20 @@ profile are set up separately, once:
    plugin reinstalls/updates). Needs a display.
 
    **On a headless box** (no display), use the bundled helper instead — it
-   brings up a virtual display + a loopback-only VNC server, runs the sign-in on
-   it, and cleans up after itself:
+   brings up its own virtual display (first free number from `:99`, guarded
+   by an X cookie so other local users cannot attach) + a loopback-only VNC
+   server, runs `hermes meet auth` on it, and cleans up after itself. Run it
+   in an interactive ssh session; sign in inside the VNC window, then press
+   Enter in the terminal running the helper to save:
 
    ```bash
-   sudo apt install -y xvfb x11vnc autocutsel xdotool   # once
-   ./tools/meet-auth-vnc                                # from the plugin dir
+   sudo apt install -y xvfb x11vnc xauth autocutsel xdotool   # once
+   ssh -t <host> <plugin-dir>/tools/meet-auth-vnc
    ```
 
-   Then tunnel in from a machine with a browser and sign in:
-   `ssh -f -N -L 5901:localhost:5900 <host>` → open `vnc://localhost:5901`.
+   It prints the VNC port and password. Tunnel that port from a machine with
+   a browser and sign in: `ssh -f -N -L 5901:127.0.0.1:<port> <host>` → open
+   `vnc://localhost:5901`.
    (Paste inside the VNC window is **Ctrl+V**; `autocutsel` is what makes it
    work at all, since a bare X display has no clipboard owner.)
 
@@ -309,9 +317,8 @@ be a surprising side effect.
 
 On the node machine (e.g. user's Mac with a signed-in Chrome):
 ```bash
-pip install playwright websockets
-python -m playwright install chromium
 hermes plugins enable google_meet
+hermes meet install
 hermes meet node run --display-name my-mac --host 0.0.0.0 --port 18789
 # prints the bearer token on first run; copy it
 ```

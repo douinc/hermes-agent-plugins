@@ -312,9 +312,9 @@ def handle_meet_join(args: Dict[str, Any], **_kw) -> str:
     # Local path — same as v1, with v2 params.
     if not check_meet_requirements():
         return _err(
-            "google_meet plugin prerequisites missing — install with "
-            "`pip install playwright && python -m playwright install "
-            "chromium`. Plugin is supported on Linux and macOS only."
+            "google_meet plugin prerequisites missing — run `hermes meet "
+            "install`, then `hermes meet setup` to check. Plugin is "
+            "supported on Linux and macOS only."
         )
     res = pm.start(
         url=url,

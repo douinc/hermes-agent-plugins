@@ -15,3 +15,7 @@ provides_tools:
   - meet_say
 hooks:
   - on_session_end
+# Unpinned so they resolve together with any other plugin that pins them.
+pip_dependencies:
+  - "playwright; sys_platform != 'android'"
+  - "websockets; sys_platform != 'android'"
