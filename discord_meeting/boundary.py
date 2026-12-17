@@ -303,11 +303,10 @@ def start_attach_watcher(interval: float = 3.0, attempts: int = 100) -> None:
                 # These patch classes in the same not-yet-imported module, so
                 # they need the same retry — running them once at register()
                 # left MIN_SPEECH_DURATION and ssrc recovery silently unapplied.
-                from . import key_refresh, ssrc_recovery, stt_tuning
+                from . import ssrc_recovery, stt_tuning
 
                 stt_tuning.install()
                 ssrc_recovery.install()
-                key_refresh.install()
                 classes = [cls for _m, cls in live_attr("DiscordAdapter", DISCORD_ADAPTER_MODULES)]
                 for cls in classes:
                     for obj in gc.get_objects():
