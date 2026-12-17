@@ -25,12 +25,14 @@ those from being generated at all, which beats filtering them afterwards.
 from __future__ import annotations
 
 import functools
+import inspect
 import logging
 import os
 
 logger = logging.getLogger(__name__)
 
 _APPLIED = False
+_LOADER_UNSUPPORTED = False
 
 
 def _compute_type() -> str:
@@ -49,34 +51,63 @@ def _min_speech() -> float:
 
 
 def _patch_whisper_loader() -> bool:
-    """Force a compute type instead of letting "auto" settle on float32."""
+    """Fill in ``auto`` so it does not settle on float32, inside hermes' loader.
+
+    hermes calls the loader with ``device``/``compute_type`` from
+    ``stt.local`` (``auto`` when unset), and with ``cpu``/``int8`` after a CUDA
+    failure. Only an ``auto`` is replaced by the plugin's setting; a value the
+    caller chose is passed through. Loading itself, including the CUDA → CPU
+    fallback, stays hermes' own.
+    """
+    global _LOADER_UNSUPPORTED
+    if _LOADER_UNSUPPORTED:
+        return False
     try:
         from tools import transcription_tools as tt
-        from faster_whisper import WhisperModel
     except Exception as exc:
         logger.warning("discord_meeting: STT tuning unavailable: %s", exc)
         return False
 
     original = tt._load_local_whisper_model
+    if getattr(original, "_discord_meeting_wrapped", False):
+        return True
+    try:
+        signature = inspect.signature(original)
+    except (TypeError, ValueError):
+        signature = None
+    if signature is None or not {"device", "compute_type"} <= set(signature.parameters):
+        _LOADER_UNSUPPORTED = True
+        logger.warning(
+            "discord_meeting: hermes' whisper loader takes no device/compute_type "
+            "— STT compute tuning off"
+        )
+        return False
 
-    def _load(model_name: str):
-        device, ctype = _device(), _compute_type()
+    @functools.wraps(original)
+    def _load(*args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        requested = (bound.arguments["device"], bound.arguments["compute_type"])
+        if requested[0] == "auto":
+            bound.arguments["device"] = _device()
+        if requested[1] == "auto":
+            bound.arguments["compute_type"] = _compute_type()
+        tuned = (bound.arguments["device"], bound.arguments["compute_type"])
+        if tuned == requested:
+            return original(*args, **kwargs)
         try:
-            model = WhisperModel(model_name, device=device, compute_type=ctype)
-            logger.info(
-                "discord_meeting: whisper %s loaded (device=%s compute=%s)",
-                model_name, device, ctype,
-            )
-            return model
+            model = original(*bound.args, **bound.kwargs)
         except Exception as exc:
-            # Never trade transcription for tuning — hermes' own loader has the
-            # CUDA→CPU fallback logic, so hand back to it on any failure.
+            # Never trade transcription for tuning.
             logger.warning(
-                "discord_meeting: %s/%s load failed (%s) — using hermes default loader",
-                device, ctype, exc,
+                "discord_meeting: whisper load as %s/%s failed (%s) — retrying as %s/%s",
+                *tuned, exc, *requested,
             )
-            return original(model_name)
+            return original(*args, **kwargs)
+        logger.info("discord_meeting: whisper loaded (device=%s compute=%s)", *tuned)
+        return model
 
+    _load._discord_meeting_wrapped = True
     tt._load_local_whisper_model = _load
     return True
 

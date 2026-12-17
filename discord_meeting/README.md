@@ -113,14 +113,18 @@ something a person said is worse than keeping one stray artifact.
 | `HERMES_DISCORD_MEETING_GAP_MIN` | `30` | Idle-gap fallback boundary |
 | `HERMES_DISCORD_MEETING_GRACE_S` | `90` | Late-transcript grace after close |
 | `HERMES_DISCORD_VOICE_ECHO` | `0` | `1` restores the full `[Voice]` echo |
-| `HERMES_STT_COMPUTE_TYPE` | `int8` | faster-whisper compute type |
+| `HERMES_STT_COMPUTE_TYPE` | `int8` | faster-whisper compute type used where hermes asks for `auto` |
+| `HERMES_STT_DEVICE` | `auto` | faster-whisper device used where hermes asks for `auto` |
 | `HERMES_DISCORD_MIN_SPEECH_S` | `1.0` | Shortest utterance worth transcribing |
 
 ## Speech-to-text notes
 
-The plugin forces `compute_type=int8`. hermes asks faster-whisper for `auto`,
-which resolves to float32 on a CPU-only host — measurably slower on the same
-audio (10s of audio: 10.0s float32 vs 6.2s int8, `large-v3`).
+hermes asks faster-whisper for `compute_type=auto` unless `stt.local.compute_type`
+is set, and `auto` resolves to float32 on a CPU-only host — measurably slower on
+the same audio (10s of audio: 10.0s float32 vs 6.2s int8, `large-v3`). The plugin
+turns that `auto` into `int8`. A value set in `stt.local.device` /
+`stt.local.compute_type`, and hermes' own CPU fallback after a CUDA failure, are
+passed through unchanged.
 
 Check whether your GPU is actually being used before blaming the model:
 
