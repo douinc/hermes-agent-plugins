@@ -253,10 +253,10 @@ def install_on_connect() -> bool:
     silently never happened. ``connect()`` is where the adapter builds its
     client, so wrapping it attaches the listener the moment there is one.
     """
-    from .patching import DISCORD_ADAPTER_MODULES, live_attr
+    from .patching import DISCORD_ADAPTER_FILES, live_attr
 
     patched = 0
-    for _module, cls in live_attr("DiscordAdapter", DISCORD_ADAPTER_MODULES):
+    for _module, cls in live_attr("DiscordAdapter", DISCORD_ADAPTER_FILES):
         if getattr(cls.connect, "_discord_meeting_wrapped", False):
             patched += 1
             continue
@@ -294,7 +294,7 @@ def start_attach_watcher(interval: float = 3.0, attempts: int = 100) -> None:
     import threading
     import time
 
-    from .patching import DISCORD_ADAPTER_MODULES, live_attr
+    from .patching import DISCORD_ADAPTER_FILES, live_attr
 
     def _work():
         for _ in range(attempts):
@@ -307,7 +307,7 @@ def start_attach_watcher(interval: float = 3.0, attempts: int = 100) -> None:
 
                 stt_tuning.install()
                 ssrc_recovery.install()
-                classes = [cls for _m, cls in live_attr("DiscordAdapter", DISCORD_ADAPTER_MODULES)]
+                classes = [cls for _m, cls in live_attr("DiscordAdapter", DISCORD_ADAPTER_FILES)]
                 for cls in classes:
                     for obj in gc.get_objects():
                         try:

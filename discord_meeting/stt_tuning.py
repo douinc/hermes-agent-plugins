@@ -33,6 +33,16 @@ logger = logging.getLogger(__name__)
 
 _APPLIED = False
 _LOADER_UNSUPPORTED = False
+# install() is retried every few seconds until the adapter loads; a cause that
+# will not go away (a missing module) is reported on the first try only.
+_WARNED: set = set()
+
+
+def _warn_once(key: str, msg: str, *args) -> None:
+    if key in _WARNED:
+        return
+    _WARNED.add(key)
+    logger.warning(msg, *args)
 
 
 def _compute_type() -> str:
@@ -65,7 +75,7 @@ def _patch_whisper_loader() -> bool:
     try:
         from tools import transcription_tools as tt
     except Exception as exc:
-        logger.warning("discord_meeting: STT tuning unavailable: %s", exc)
+        _warn_once("tuning", "discord_meeting: STT tuning unavailable: %s", exc)
         return False
 
     original = tt._load_local_whisper_model
@@ -114,10 +124,10 @@ def _patch_whisper_loader() -> bool:
 
 def _patch_min_speech() -> bool:
     """Raise the floor on what counts as an utterance worth transcribing."""
-    from .patching import DISCORD_ADAPTER_MODULES, live_attr
+    from .patching import DISCORD_ADAPTER_FILES, live_attr
 
     patched = 0
-    for _module, cls in live_attr("VoiceReceiver", DISCORD_ADAPTER_MODULES):
+    for _module, cls in live_attr("VoiceReceiver", DISCORD_ADAPTER_FILES):
         before = cls.MIN_SPEECH_DURATION
         cls.MIN_SPEECH_DURATION = _min_speech()
         logger.info(
@@ -157,10 +167,10 @@ def _patch_utterance_logging() -> bool:
     audio never arrived; if they are present but no "Voice input from user"
     follows, speech-to-text is the problem.
     """
-    from .patching import DISCORD_ADAPTER_MODULES, live_attr
+    from .patching import DISCORD_ADAPTER_FILES, live_attr
 
     patched = 0
-    for _module, cls in live_attr("VoiceReceiver", DISCORD_ADAPTER_MODULES):
+    for _module, cls in live_attr("VoiceReceiver", DISCORD_ADAPTER_FILES):
         if getattr(cls.check_silence, "_discord_meeting_wrapped", False):
             patched += 1
             continue
@@ -201,7 +211,7 @@ def _patch_stt_failure_logging() -> bool:
     try:
         from tools import transcription_tools as tt
     except Exception as exc:
-        logger.warning("discord_meeting: STT failure logging unavailable: %s", exc)
+        _warn_once("failure_log", "discord_meeting: STT failure logging unavailable: %s", exc)
         return False
 
     original = tt.transcribe_audio
