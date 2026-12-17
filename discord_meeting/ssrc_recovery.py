@@ -142,10 +142,10 @@ def install() -> bool:
     if _APPLIED or _UNSUPPORTED:
         return _APPLIED
 
-    from .patching import DISCORD_ADAPTER_MODULES, live_attr
+    from .patching import DISCORD_ADAPTER_FILES, live_attr
 
     modules = {}
-    for _module, cls in live_attr("VoiceReceiver", DISCORD_ADAPTER_MODULES):
+    for _module, cls in live_attr("VoiceReceiver", DISCORD_ADAPTER_FILES):
         module = sys.modules.get(getattr(cls, "__module__", ""))
         if module is not None:
             modules[module.__name__] = module
