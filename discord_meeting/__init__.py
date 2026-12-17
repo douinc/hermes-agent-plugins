@@ -157,12 +157,11 @@ def register(ctx) -> None:
     """Register the dispatch hook, the echo filter, and the transcript tools."""
     ctx.register_hook("pre_gateway_dispatch", _on_pre_gateway_dispatch)
 
-    from . import boundary, echo_filter, key_refresh, mode, ssrc_recovery, stt_tuning, tools
+    from . import boundary, echo_filter, mode, ssrc_recovery, stt_tuning, tools
 
     echo_filter.install()
     stt_tuning.install()
     ssrc_recovery.install()
-    key_refresh.install()
     # Attach the voice-state listener at connect time. Doing it only from the
     # dispatch hook meant a freshly restarted gateway had no listener until
     # somebody typed something — so walking into a voice channel did nothing.
